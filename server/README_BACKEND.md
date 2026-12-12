@@ -1,6 +1,6 @@
 # BriefReady Backend API (`server/`)
 
-Express.js (ES Modules) backend for **BriefReady**, converting raw client messages into zero-hallucination structured project briefs via Google Gemini (`gemini-2.5-flash`) with strict JSON schema enforcement and optional MongoDB draft persistence.
+Express.js (ES Modules) backend for **BriefReady**, converting raw client messages into zero-hallucination structured project briefs via Google Gemini (`gemini-3.5-flash-lite`) with strict JSON schema enforcement and optional MongoDB draft persistence.
 
 ---
 

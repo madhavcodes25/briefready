@@ -10,7 +10,7 @@ import {
   mergeReplyResponseSchema,
 } from "../schemas/briefSchema.js";
 
-const MODEL_NAME = "gemini-2.5-flash";
+const MODEL_NAME = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 45000;
 
 /**
@@ -474,7 +474,8 @@ async function callGeminiJson({ contents, systemInstruction, responseSchema }) {
 }
 
 /**
- * Analyzes a raw client message using Gemini 2.5 Flash with strict JSON schema enforcement.
+ * Analyzes a raw client message using Gemini (`gemini-3.5-flash-lite` by default)
+ * with strict JSON schema enforcement.
  *
  * @param {string} rawText - Client message text (10 to 6000 characters).
  * @returns {Promise<object>} Structured `analysis` object matching docs/CONTRACT.md.
