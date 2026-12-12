@@ -9,7 +9,7 @@
 
 | Member | Role | Module Ownership |
 | --- | --- | --- |
-| **Madhav Daluka** | Backend, AI Schema & Integration Lead | `server/` (`Express` API, `gemini-2.5-flash` strict JSON schema & prompts, `/api/merge-reply`, optional MongoDB persistence, Render/Vercel deployment) |
+| **Madhav Daluka** | Backend, AI Schema & Integration Lead | `server/` (`Express` API, `gemini-3.5-flash-lite` strict JSON schema & prompts, `/api/merge-reply`, optional MongoDB persistence, Render/Vercel deployment) |
 | **Mridul Gupta** | Verification Engine & Scoring Architect | `client/src/engine/` (`quoteVerifier.js`, `provenanceManager.js`, `readinessScorer.js`, `exportFormatter.js`, `Vitest` unit suite) |
 | **Sankalp Singh Chauhan** | Frontend Workspace & UX Lead | `client/src/components/`, `client/src/App.jsx`, `client/src/services/api.js`, `client/src/data/samplePresets.js` (split-screen workspace, Click-to-Trace UI, inline editor, drafts drawer) |
 
@@ -20,7 +20,7 @@
 Freelancers and agencies routinely lose margin and trust when vague client messages (*"modern website ASAP, tight budget, add user login + Stripe"*) get turned into assumed requirements.
 
 **BriefReady** refuses to guess:
-1. **Strict Schema Enforcement:** `gemini-2.5-flash` runs with `responseMimeType: "application/json"` and an OpenAPI `responseSchema` forcing unstated fields to `"To be confirmed"` (`provenance: "TBC"`, `quote: null`).
+1. **Strict Schema Enforcement:** `gemini-3.5-flash-lite` runs with `responseMimeType: "application/json"` and an OpenAPI `responseSchema` forcing unstated fields to `"To be confirmed"` (`provenance: "TBC"`, `quote: null`).
 2. **Backend Verbatim Guard:** Every extracted quote is checked and recovered against the client's exact input before leaving the server.
 3. **Client-Side Deterministic Verification:** Before the React UI renders any fact, `quoteVerifier.js` independently re-verifies every quote character-for-character—unmatched quotes are flagged `Unverified — Needs Review` and penalized in the Readiness Score.
 
@@ -45,7 +45,7 @@ Freelancers and agencies routinely lose margin and trust when vague client messa
 +-----------------------------------------------------------------------+
 |                 Express + Gemini API Server (server/)                 |
 |  briefRoutes.js (rate-limited) -> geminiService.js + briefSchema.js   |
-|  gemini-2.5-flash (Strict JSON) + Verbatim Quote & Merge Guards       |
+|  gemini-3.5-flash-lite (Strict JSON) + Verbatim Quote & Merge Guards |
 +-----------------------------------+-----------------------------------+
                                     | Optional Persistence (503 if unset)
                                     v
