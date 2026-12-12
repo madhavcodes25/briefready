@@ -12,6 +12,7 @@ export default function DraftsDrawer({
   dbConnected,
   hasActiveBrief,
   rawText,
+  replies = [],
   analysis,
   onLoadDraft,
 }) {
@@ -51,6 +52,7 @@ export default function DraftsDrawer({
     try {
       await saveDraft({
         rawText,
+        replies,
         analysis,
         updatedBrief: analysis,
       });

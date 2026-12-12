@@ -9,6 +9,8 @@ export const SAMPLE_PRESETS = [
     tag: "High Risk",
     rawText:
       "Hey, can you build a modern website for my bakery ASAP? Needs an online menu and a way for people to contact me.",
+    sampleReply:
+      "Target launch is June 15. Budget is $1,200. Let's use a click-to-WhatsApp button, and I will send all menu text and bakery photos by Friday.",
     mockAnalysis: {
       projectTitle: "Bakery Website",
       confirmed: [
@@ -215,6 +217,8 @@ export const SAMPLE_PRESETS = [
     tag: "Scope Clash",
     rawText:
       "Hi team, we need a simple 1-page site on a tight budget by next week. Also please include user login, a weekly blog, and Stripe payments so customers can buy subscriptions.",
+    sampleReply:
+      "1A - Launch 1-page site first, add login/blog/Stripe in Phase 2. Budget for Phase 1 is $900, and we want email & password login later.",
     mockAnalysis: {
       projectTitle: "Subscription Web App",
       confirmed: [
@@ -409,6 +413,55 @@ export const SAMPLE_PRESETS = [
             "Magic link via email",
           ],
           resolvesField: "User Login",
+        },
+      ],
+      contradictions: [
+        {
+          id: "x1",
+          title: "1-Page Site vs. Multi-View Web App",
+          quoteA: "simple 1-page site",
+          quoteB: "user login, a weekly blog, and Stripe payments so customers can buy subscriptions",
+          explanation:
+            "Authentication, a blog CMS, and recurring Stripe checkout require multiple protected views and backend state rather than a single static page.",
+        },
+        {
+          id: "x2",
+          title: "Tight Budget & 1-Week Timeline vs. Billing Stack",
+          quoteA: "tight budget by next week",
+          quoteB: "Stripe payments so customers can buy subscriptions",
+          explanation:
+            "Subscription checkout, webhooks, and account flows typically exceed a 1-week tight-budget build unless deferred to Phase 2.",
+        },
+      ],
+      hiddenDependencies: [
+        {
+          id: "hd1",
+          triggerFeature: "User Login System",
+          quote: "user login",
+          unsettledDecisions: [
+            "Email/password vs. Google OAuth",
+            "Password reset & email verification flow",
+            "Protected routes & session expiry",
+          ],
+        },
+        {
+          id: "hd2",
+          triggerFeature: "Stripe Subscription Billing",
+          quote: "Stripe payments so customers can buy subscriptions",
+          unsettledDecisions: [
+            "Pricing tiers & billing intervals",
+            "Customer portal for cancellations",
+            "Webhook handling & failed-payment retries",
+          ],
+        },
+        {
+          id: "hd3",
+          triggerFeature: "Weekly Blog",
+          quote: "a weekly blog",
+          unsettledDecisions: [
+            "Self-serve CMS editor vs. developer markdown",
+            "Categories, tags & SEO metadata",
+          ],
         },
       ],
     },

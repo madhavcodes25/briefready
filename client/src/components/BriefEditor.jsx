@@ -81,11 +81,18 @@ export default function BriefEditor({
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                     {field.label}
                   </span>
-                  <span
-                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${prov.className}`}
-                  >
-                    {prov.label}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {field.sourceLabel && (
+                      <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        {field.sourceLabel}
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${prov.className}`}
+                    >
+                      {prov.label}
+                    </span>
+                  </div>
                 </div>
 
                 {isEditing ? (

@@ -18,7 +18,12 @@ import {
   toggleDeliverable,
 } from "./engine";
 import { SAMPLE_PRESETS } from "./data/samplePresets";
-import { analyzeRequest, checkHealth, saveDraft } from "./services/api";
+import {
+  analyzeRequest,
+  checkHealth,
+  mergeReply,
+  saveDraft,
+} from "./services/api";
 import ReadinessBar from "./components/ReadinessBar";
 import InputPanel from "./components/InputPanel";
 import SourceViewer from "./components/SourceViewer";
@@ -33,8 +38,119 @@ const TABS = [
   { id: "questions", label: "Questions & Export", icon: Send },
 ];
 
+/**
+ * Deterministic offline fallback used ONLY when the user is already in Offline Demo Mode
+ * and the backend is unreachable, allowing a full multi-turn demo without an API key.
+ */
+function applyOfflineDemoReply(currentAnalysis, replyText, replyNumber) {
+  const label = `Reply #${replyNumber}`;
+  const lower = replyText.toLowerCase();
+  const next = structuredClone(currentAnalysis);
+
+  const findExactPhrase = (regex) => {
+    const match = replyText.match(regex);
+    return match ? match[0] : null;
+  };
+
+  // Flip matching TBC briefFields using verbatim substrings from replyText
+  next.briefFields = (next.briefFields || []).map((field) => {
+    if (field.provenance !== "TBC") return field;
+    const fieldLabel = (field.label || "").toLowerCase();
+    let quote = null;
+
+    if (fieldLabel.includes("budget")) {
+      quote = findExactPhrase(/\$[\d,]+(?:\s*(?:–|-|to)\s*\$?[\d,]+)?/i);
+    } else if (fieldLabel.includes("deadline")) {
+      quote = findExactPhrase(
+        /(?:by\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d+\s+(?:week|weeks|day|days)/i
+      );
+    } else if (fieldLabel.includes("scope") || fieldLabel.includes("page")) {
+      quote = findExactPhrase(/1-page site[^.,]*/i);
+    }
+
+    if (!quote) return field;
+    return {
+      ...field,
+      value: quote,
+      quote,
+      provenance: "Client Quoted",
+      sourceLabel: label,
+    };
+  });
+
+  // Mark answered clientQuestions if shorthand (1A, 2B) or keywords match
+  next.clientQuestions = (next.clientQuestions || []).map((q, idx) => {
+    if (q.answered) return q;
+    const qNum = idx + 1;
+    const shorthandMatch = replyText.match(new RegExp(`\\b${qNum}[A-D]\\b`, "i"));
+    const resolves = (q.resolvesField || "").toLowerCase();
+
+    let answerQuote = shorthandMatch ? shorthandMatch[0] : null;
+    if (!answerQuote && resolves.includes("deadline")) {
+      answerQuote = findExactPhrase(
+        /(?:target launch[^.,]*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2})/i
+      );
+    } else if (!answerQuote && resolves.includes("budget")) {
+      answerQuote = findExactPhrase(/budget[^.,]*\$[\d,]+|\$[\d,]+/i);
+    } else if (!answerQuote && resolves.includes("contact") && lower.includes("whatsapp")) {
+      answerQuote = findExactPhrase(/click-to-whatsapp button|whatsapp[^.,]*/i);
+    } else if (!answerQuote && resolves.includes("content") && (lower.includes("photo") || lower.includes("menu text"))) {
+      answerQuote = findExactPhrase(/i will send[^.,]*|send all[^.,]*/i);
+    } else if (!answerQuote && resolves.includes("login") && lower.includes("email")) {
+      answerQuote = findExactPhrase(/email\s*&\s*password[^.,]*/i);
+    }
+
+    if (!answerQuote) return q;
+    return {
+      ...q,
+      answered: true,
+      answerQuote,
+      sourceLabel: label,
+    };
+  });
+
+  // Assign TBC responsibilities if client confirmed supplying assets
+  next.responsibilities = (next.responsibilities || []).map((r) => {
+    if (r.owner !== "TBC") return r;
+    const itemLower = (r.item || "").toLowerCase();
+    if (
+      (itemLower.includes("photo") || itemLower.includes("menu") || itemLower.includes("copy")) &&
+      (lower.includes("i will send") || lower.includes("we will provide"))
+    ) {
+      const quote = findExactPhrase(/i will send[^.,]*|we will provide[^.,]*/i);
+      if (quote) {
+        return { ...r, owner: "Client", quote, sourceLabel: label };
+      }
+    }
+    return r;
+  });
+
+  // Resolve Phase 1 vs Phase 2 contradiction if explicitly deferred
+  if (lower.includes("phase 2") || lower.includes("1-page site first")) {
+    next.contradictions = [];
+  }
+
+  // Record a confirmed fact for the reply
+  const firstSentence = replyText.split(/[.!?\n]/)[0]?.trim();
+  if (firstSentence && replyText.includes(firstSentence)) {
+    next.confirmed = [
+      ...(next.confirmed || []),
+      {
+        id: `c_r${replyNumber}_1`,
+        category: "Constraint",
+        statement: `Client clarified in ${label}: ${firstSentence}`,
+        quote: firstSentence,
+        sourceLabel: label,
+      },
+    ];
+  }
+
+  return next;
+}
+
 export default function App() {
   const [rawText, setRawText] = useState("");
+  const [replies, setReplies] = useState([]);
   const [analysis, setAnalysis] = useState(null);
   const [selectedPreset, setSelectedPreset] = useState(null);
   const [activeTab, setActiveTab] = useState("audit");
@@ -43,6 +159,9 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [offlineDemoMode, setOfflineDemoMode] = useState(false);
+
+  const [isMergingReply, setIsMergingReply] = useState(false);
+  const [mergeError, setMergeError] = useState(null);
 
   const [dbConnected, setDbConnected] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -69,8 +188,8 @@ export default function App() {
 
   const verificationResult = useMemo(() => {
     if (!analysis) return null;
-    return verifyAnalysisQuotes(rawText, analysis);
-  }, [rawText, analysis]);
+    return verifyAnalysisQuotes(rawText, analysis, replies);
+  }, [rawText, analysis, replies]);
 
   const verifiedAnalysis = verificationResult?.verifiedAnalysis ?? null;
   const verificationSummary = verificationResult?.verificationSummary ?? null;
@@ -86,7 +205,9 @@ export default function App() {
 
     setIsLoading(true);
     setError(null);
+    setMergeError(null);
     setOfflineDemoMode(false);
+    setReplies([]);
 
     try {
       const res = await analyzeRequest(trimmed);
@@ -126,23 +247,75 @@ export default function App() {
     const preset = selectedPreset || SAMPLE_PRESETS[0];
     setSelectedPreset(preset);
     setRawText(preset.rawText);
+    setReplies([]);
     setAnalysis(preset.mockAnalysis);
     setOfflineDemoMode(true);
     setError(null);
+    setMergeError(null);
     setActiveTab("audit");
     setActiveItemId(null);
   };
 
   const handleEditRequest = () => {
     setAnalysis(null);
+    setReplies([]);
     setActiveItemId(null);
     setError(null);
+    setMergeError(null);
+  };
+
+  const handleMergeReply = async (replyText) => {
+    if (!analysis) return false;
+    const replyNumber = replies.length + 1;
+    setIsMergingReply(true);
+    setMergeError(null);
+
+    try {
+      const res = await mergeReply({
+        originalRawText: rawText,
+        currentAnalysis: analysis,
+        clientReplyText: replyText,
+        replyNumber,
+      });
+      if (!res || !res.analysis || typeof res.analysis !== "object") {
+        throw new Error("Server returned an invalid merged analysis.");
+      }
+      const nextReply = {
+        replyNumber: res.replyNumber || replyNumber,
+        label: res.sourceLabel || `Reply #${replyNumber}`,
+        text: res.clientReplyText || replyText,
+      };
+      setReplies((prev) => [...prev, nextReply]);
+      setAnalysis(res.analysis);
+      setOfflineDemoMode(false);
+      return true;
+    } catch (err) {
+      if (offlineDemoMode) {
+        const merged = applyOfflineDemoReply(analysis, replyText, replyNumber);
+        setReplies((prev) => [
+          ...prev,
+          { replyNumber, label: `Reply #${replyNumber}`, text: replyText },
+        ]);
+        setAnalysis(merged);
+        return true;
+      }
+      setMergeError(err.message || "Failed to merge client reply.");
+      return false;
+    } finally {
+      setIsMergingReply(false);
+    }
   };
 
   const handleSelectHighlight = (itemId) => {
     if (!itemId) return;
     setActiveItemId(itemId);
-    setActiveTab("audit");
+    if (itemId.startsWith("bf")) {
+      setActiveTab("brief");
+    } else if (itemId.startsWith("q")) {
+      setActiveTab("questions");
+    } else {
+      setActiveTab("audit");
+    }
   };
 
   const handleUpdateField = (fieldId, newValue) => {
@@ -168,6 +341,7 @@ export default function App() {
     try {
       await saveDraft({
         rawText,
+        replies,
         analysis,
         updatedBrief: analysis,
       });
@@ -183,8 +357,10 @@ export default function App() {
   const handleLoadDraft = (draft) => {
     if (!draft) return;
     setRawText(draft.rawText || "");
+    setReplies(Array.isArray(draft.replies) ? draft.replies : []);
     setAnalysis(draft.updatedBrief || draft.analysis || null);
     setOfflineDemoMode(false);
+    setMergeError(null);
     setActiveTab("audit");
     setActiveItemId(null);
   };
@@ -276,7 +452,7 @@ export default function App() {
             <span className="inline-flex items-center gap-1.5 font-medium">
               <WifiOff className="h-3.5 w-3.5 text-indigo-600" />
               Offline Demo Mode — Running on local preset analysis with full
-              engine verification, editing, and export.
+              engine verification, multi-turn reply simulation, editing, and export.
             </span>
           </div>
         )}
@@ -304,10 +480,17 @@ export default function App() {
             <div className="lg:col-span-5">
               <SourceViewer
                 rawText={rawText}
+                replies={replies}
                 verifiedAnalysis={verifiedAnalysis}
                 activeItemId={activeItemId}
                 onSelectHighlight={handleSelectHighlight}
                 onEditRequest={handleEditRequest}
+                onMergeReply={handleMergeReply}
+                isMergingReply={isMergingReply}
+                mergeError={mergeError}
+                suggestedReply={
+                  replies.length === 0 ? selectedPreset?.sampleReply || "" : ""
+                }
               />
             </div>
 
@@ -369,6 +552,7 @@ export default function App() {
         dbConnected={dbConnected}
         hasActiveBrief={hasWorkspace}
         rawText={rawText}
+        replies={replies}
         analysis={verifiedAnalysis}
         onLoadDraft={handleLoadDraft}
       />

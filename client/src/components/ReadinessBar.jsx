@@ -105,6 +105,11 @@ export default function ReadinessBar({ readiness }) {
             <span className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-medium text-rose-700">
               High Missing: {breakdown.highRiskMissingCount ?? 0}
             </span>
+            {(breakdown.contradictionsCount ?? 0) > 0 && (
+              <span className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-medium text-rose-700">
+                Conflicts: {breakdown.contradictionsCount}
+              </span>
+            )}
             <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium text-slate-700">
               Owners: {breakdown.assignedResponsibilities ?? 0}/
               {breakdown.totalResponsibilities ?? 0}

@@ -340,4 +340,165 @@ describe("BriefReady Verification Engine", () => {
       expect(() => toggleDeliverable(verifiedAnalysis, "d1")).not.toThrow();
     });
   });
+
+  describe("Phase 2: Multi-turn Reply Merge & Contradiction/Iceberg Verification", () => {
+    it("verifies contradictions and hiddenDependencies on contradictory-email preset and penalizes score", () => {
+      const preset = SAMPLE_PRESETS[1];
+      expect(preset.id).toBe("contradictory-email");
+      expect(preset.mockAnalysis.contradictions.length).toBeGreaterThan(0);
+      expect(preset.mockAnalysis.hiddenDependencies.length).toBeGreaterThan(0);
+
+      const { verifiedAnalysis, verificationSummary } = verifyAnalysisQuotes(
+        preset.rawText,
+        preset.mockAnalysis
+      );
+      expect(verificationSummary.allVerified).toBe(true);
+      expect(verificationSummary.unmatchedCount).toBe(0);
+      expect(verifiedAnalysis.contradictions.every((c) => c.verified === true)).toBe(true);
+      expect(verifiedAnalysis.hiddenDependencies.every((hd) => hd.verified === true)).toBe(true);
+
+      const withContradictions = calculateReadinessScore(verifiedAnalysis);
+      const withoutContradictions = calculateReadinessScore({
+        ...verifiedAnalysis,
+        contradictions: [],
+      });
+
+      expect(withContradictions.breakdown.contradictionsCount).toBe(
+        preset.mockAnalysis.contradictions.length
+      );
+      expect(withContradictions.score).toBeLessThan(withoutContradictions.score);
+    });
+
+    it("verifies multi-turn Reply #1 quotes, answered questions, and highlight ranges", () => {
+      const rawText = "Hey, need a bakery website ASAP.";
+      const reply1Text = "1A - Launch June 15. Budget is $1,200.";
+      const replies = [{ replyNumber: 1, label: "Reply #1", text: reply1Text }];
+
+      const mergedAnalysis = {
+        projectTitle: "Bakery Website",
+        confirmed: [
+          { id: "c1", category: "Deliverable", statement: "Bakery site", quote: "bakery website" },
+          {
+            id: "c2",
+            category: "Constraint",
+            statement: "Budget confirmed",
+            quote: "Budget is $1,200",
+            sourceLabel: "Reply #1",
+          },
+        ],
+        unclear: [
+          { id: "u1", term: "ASAP", quote: "ASAP", whyUnclear: "No date", assumptionTrap: "Misaligned launch." },
+        ],
+        missing: [],
+        briefFields: [
+          {
+            id: "bf1",
+            label: "Budget",
+            value: "$1,200",
+            quote: "Budget is $1,200",
+            provenance: "Client Quoted",
+            sourceLabel: "Reply #1",
+          },
+          {
+            id: "bf2",
+            label: "Deadline",
+            value: "June 15",
+            quote: "June 15",
+            provenance: "Client Quoted",
+            sourceLabel: "Reply #1",
+          },
+        ],
+        deliverables: [],
+        responsibilities: [],
+        clientQuestions: [
+          {
+            id: "q1",
+            priority: "High",
+            question: "Target launch date?",
+            options: ["June 15", "July 1"],
+            resolvesField: "Deadline",
+            answered: true,
+            answerQuote: "Launch June 15",
+            sourceLabel: "Reply #1",
+          },
+          {
+            id: "q2",
+            priority: "Medium",
+            question: "Who owns hosting?",
+            options: ["Client", "Builder"],
+            resolvesField: "Hosting",
+            answered: false,
+            answerQuote: null,
+          },
+        ],
+      };
+
+      const { verifiedAnalysis, verificationSummary } = verifyAnalysisQuotes(
+        rawText,
+        mergedAnalysis,
+        replies
+      );
+      expect(verificationSummary.allVerified).toBe(true);
+      expect(verificationSummary.unmatchedCount).toBe(0);
+      expect(verifiedAnalysis.clientQuestions[0].answerVerified).toBe(true);
+
+      // Original turn highlights only original quotes
+      const originalRanges = buildHighlightRanges(rawText, verifiedAnalysis, null);
+      expect(originalRanges.map((r) => r.text).join("")).toBe(rawText);
+      expect(originalRanges.some((r) => r.itemId === "c1")).toBe(true);
+      expect(originalRanges.some((r) => r.itemId === "bf1")).toBe(false);
+
+      // Reply #1 highlights Reply #1 quotes (briefFields, confirmed, answered questions)
+      const replyRanges = buildHighlightRanges(reply1Text, verifiedAnalysis, "Reply #1");
+      expect(replyRanges.map((r) => r.text).join("")).toBe(reply1Text);
+      expect(replyRanges.some((r) => r.type === "confirmed")).toBe(true);
+
+      // Exported questions skip already-answered q1
+      const exportedQuestions = formatClientQuestions(verifiedAnalysis, "plain");
+      expect(exportedQuestions).not.toContain("Target launch date?");
+      expect(exportedQuestions).toContain("Who owns hosting?");
+    });
+
+    it("flags hallucinated quotes in Reply #1 or contradictions as unverified", () => {
+      const rawText = "Simple 1-page site.";
+      const replies = [{ replyNumber: 1, label: "Reply #1", text: "Budget is $500." }];
+      const badAnalysis = {
+        confirmed: [],
+        unclear: [],
+        deliverables: [],
+        briefFields: [
+          {
+            id: "bf1",
+            label: "Budget",
+            value: "$5,000",
+            quote: "Budget is $5,000",
+            provenance: "Client Quoted",
+            sourceLabel: "Reply #1",
+          },
+        ],
+        responsibilities: [],
+        contradictions: [
+          {
+            id: "x1",
+            title: "Fake Clash",
+            quoteA: "Simple 1-page site",
+            quoteB: "fabricated requirement",
+            explanation: "Mismatch.",
+          },
+        ],
+        hiddenDependencies: [],
+        clientQuestions: [],
+      };
+
+      const { verifiedAnalysis, verificationSummary } = verifyAnalysisQuotes(
+        rawText,
+        badAnalysis,
+        replies
+      );
+      expect(verificationSummary.allVerified).toBe(false);
+      expect(verificationSummary.unmatchedCount).toBe(2);
+      expect(verifiedAnalysis.briefFields[0].verified).toBe(false);
+      expect(verifiedAnalysis.contradictions[0].verified).toBe(false);
+    });
+  });
 });

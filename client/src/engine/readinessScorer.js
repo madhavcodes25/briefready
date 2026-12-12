@@ -9,6 +9,7 @@ const BRIEF_FIELDS_MAX_WEIGHT = 60;
 const RESPONSIBILITIES_MAX_WEIGHT = 25;
 const UNCLEAR_PENALTY = 4;
 const HIGH_MISSING_PENALTY = 5;
+const CONTRADICTION_PENALTY = 8;
 const UNMATCHED_QUOTE_PENALTY = 15;
 
 /**
@@ -24,12 +25,21 @@ function countUnmatchedQuotes(analysis) {
     analysis?.deliverables,
     analysis?.briefFields,
     analysis?.responsibilities,
+    analysis?.contradictions,
+    analysis?.hiddenDependencies,
   ];
   let count = 0;
   for (const list of sections) {
     if (!Array.isArray(list)) continue;
     for (const item of list) {
       if (item?.verified === false) {
+        count += 1;
+      }
+    }
+  }
+  if (Array.isArray(analysis?.clientQuestions)) {
+    for (const q of analysis.clientQuestions) {
+      if (q?.answered === true && q?.answerVerified === false) {
         count += 1;
       }
     }
@@ -70,6 +80,9 @@ export function calculateReadinessScore(verifiedAnalysis) {
   const responsibilities = Array.isArray(analysis.responsibilities) ? analysis.responsibilities : [];
   const unclear = Array.isArray(analysis.unclear) ? analysis.unclear : [];
   const missing = Array.isArray(analysis.missing) ? analysis.missing : [];
+  const contradictions = Array.isArray(analysis.contradictions)
+    ? analysis.contradictions.filter(Boolean)
+    : [];
 
   let confirmedFields = 0;
   let proposedFields = 0;
@@ -101,6 +114,7 @@ export function calculateReadinessScore(verifiedAnalysis) {
 
   const unclearCount = unclear.length;
   const highRiskMissingCount = missing.filter((m) => m?.importance === "High").length;
+  const contradictionsCount = contradictions.length;
   const unmatchedQuotesCount = countUnmatchedQuotes(analysis);
 
   const rawScore =
@@ -109,6 +123,7 @@ export function calculateReadinessScore(verifiedAnalysis) {
     respScore -
     unclearCount * UNCLEAR_PENALTY -
     highRiskMissingCount * HIGH_MISSING_PENALTY -
+    contradictionsCount * CONTRADICTION_PENALTY -
     unmatchedQuotesCount * UNMATCHED_QUOTE_PENALTY;
 
   const score = Math.max(0, Math.min(100, Math.round(rawScore)));
@@ -136,6 +151,7 @@ export function calculateReadinessScore(verifiedAnalysis) {
       tbcFields,
       unclearCount,
       highRiskMissingCount,
+      contradictionsCount,
       unmatchedQuotesCount,
       assignedResponsibilities,
       totalResponsibilities,
