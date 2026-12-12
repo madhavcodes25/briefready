@@ -32,10 +32,12 @@ function formatOptions(options) {
 export function formatClientQuestions(analysis, channel = "whatsapp") {
   const projectTitle = analysis?.projectTitle || "your project";
   const questions = Array.isArray(analysis?.clientQuestions)
-    ? [...analysis.clientQuestions].sort(
-        (a, b) =>
-          (PRIORITY_ORDER[a?.priority] ?? 99) - (PRIORITY_ORDER[b?.priority] ?? 99)
-      )
+    ? analysis.clientQuestions
+        .filter((q) => q && typeof q === "object")
+        .sort(
+          (a, b) =>
+            (PRIORITY_ORDER[a?.priority] ?? 99) - (PRIORITY_ORDER[b?.priority] ?? 99)
+        )
     : [];
 
   if (questions.length === 0) {
@@ -46,8 +48,8 @@ export function formatClientQuestions(analysis, channel = "whatsapp") {
 
   const formattedList = questions
     .map((q, idx) => {
-      const header = `${idx + 1}. [${q.priority || "Medium"}] ${q.question}`;
-      const opts = formatOptions(q.options);
+      const header = `${idx + 1}. [${q?.priority || "Medium"}] ${q?.question || "Clarification needed"}`;
+      const opts = formatOptions(q?.options);
       return opts ? `${header}\n${opts}` : header;
     })
     .join("\n\n");
@@ -97,10 +99,14 @@ export function formatProjectBrief(
 ) {
   const isMd = format !== "plain";
   const projectTitle = analysis?.projectTitle || "Untitled Project";
-  const briefFields = Array.isArray(analysis?.briefFields) ? analysis.briefFields : [];
-  const deliverables = Array.isArray(analysis?.deliverables) ? analysis.deliverables : [];
+  const briefFields = Array.isArray(analysis?.briefFields)
+    ? analysis.briefFields.filter((f) => f && typeof f === "object")
+    : [];
+  const deliverables = Array.isArray(analysis?.deliverables)
+    ? analysis.deliverables.filter((d) => d && typeof d === "object")
+    : [];
   const responsibilities = Array.isArray(analysis?.responsibilities)
-    ? analysis.responsibilities
+    ? analysis.responsibilities.filter((r) => r && typeof r === "object")
     : [];
 
   const lines = [];
@@ -123,10 +129,11 @@ export function formatProjectBrief(
         : `${displayValue} (Pending client confirmation)`;
     }
 
+    const label = field?.label || "Field";
     lines.push(
       isMd
-        ? `- **${field.label}:** ${displayValue} \`[${provenance}]\``
-        : `- ${field.label}: ${displayValue} [${provenance}]`
+        ? `- **${label}:** ${displayValue} \`[${provenance}]\``
+        : `- ${label}: ${displayValue} [${provenance}]`
     );
   }
   lines.push("");
@@ -155,13 +162,13 @@ export function formatProjectBrief(
     lines.push("| --- | --- | --- |");
     for (const resp of responsibilities) {
       const source = resp?.quote ? `"${resp.quote}"` : "To be confirmed";
-      lines.push(`| ${resp.item} | ${resp.owner} | ${source} |`);
+      lines.push(`| ${resp?.item || "Item"} | ${resp?.owner || "TBC"} | ${source} |`);
     }
   } else {
     lines.push("Asset/Task | Owner | Source");
     for (const resp of responsibilities) {
       const source = resp?.quote ? `"${resp.quote}"` : "To be confirmed";
-      lines.push(`${resp.item} | ${resp.owner} | ${source}`);
+      lines.push(`${resp?.item || "Item"} | ${resp?.owner || "TBC"} | ${source}`);
     }
   }
 

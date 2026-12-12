@@ -124,7 +124,7 @@ export default function SourceViewer({
             </span>
           </div>
           <span className="tabular-nums text-slate-400">
-            {rawText.length.toLocaleString()} chars
+            {(typeof rawText === "string" ? rawText.length : 0).toLocaleString()} chars
           </span>
         </div>
       </div>

@@ -3,7 +3,9 @@ import { SAMPLE_PRESETS } from "../data/samplePresets";
 
 const TAG_BADGE_STYLES = {
   "High Risk": "border-rose-200 bg-rose-50 text-rose-700",
+  "Scope Clash": "border-amber-200 bg-amber-50 text-amber-700",
   "Medium Risk": "border-amber-200 bg-amber-50 text-amber-700",
+  "Near Ready": "border-emerald-200 bg-emerald-50 text-emerald-700",
   "Clear Scope": "border-emerald-200 bg-emerald-50 text-emerald-700",
 };
 
@@ -21,8 +23,9 @@ export default function InputPanel({
   error,
   selectedPreset,
 }) {
-  const charCount = rawText.length;
-  const trimmedLen = rawText.trim().length;
+  const safeText = typeof rawText === "string" ? rawText : "";
+  const charCount = safeText.length;
+  const trimmedLen = safeText.trim().length;
   const canAnalyze = trimmedLen >= 10 && trimmedLen <= 6000 && !isLoading;
 
   return (

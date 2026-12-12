@@ -24,13 +24,13 @@ export default function AuditPanel({
   const cardRefs = useRef(new Map());
 
   const confirmed = Array.isArray(verifiedAnalysis?.confirmed)
-    ? verifiedAnalysis.confirmed
+    ? verifiedAnalysis.confirmed.filter(Boolean)
     : [];
   const unclear = Array.isArray(verifiedAnalysis?.unclear)
-    ? verifiedAnalysis.unclear
+    ? verifiedAnalysis.unclear.filter(Boolean)
     : [];
   const missing = Array.isArray(verifiedAnalysis?.missing)
-    ? verifiedAnalysis.missing
+    ? verifiedAnalysis.missing.filter(Boolean)
     : [];
 
   const totalCount = confirmed.length + unclear.length + missing.length;
@@ -241,16 +241,16 @@ export default function AuditPanel({
             Missing / Kickoff Blockers ({missing.length})
           </div>
           <div className="space-y-2.5">
-            {missing.map((item) => {
+            {missing.map((item, idx) => {
               const isHigh = item.importance === "High";
               return (
                 <div
-                  key={item.id}
+                  key={item.id || `m-${idx}`}
                   className="rounded-xl border border-slate-200 bg-white p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                     <span className="text-sm font-semibold text-slate-900">
-                      {item.field}
+                      {item.field || "Unspecified Pillar"}
                     </span>
                     <span
                       className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${

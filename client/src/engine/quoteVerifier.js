@@ -169,29 +169,48 @@ export function verifyAnalysisQuotes(rawText, analysis) {
   let verifiedCount = 0;
   let unmatchedCount = 0;
 
-  const auditList = (list, requireQuote) => {
+  const auditList = (list, requireQuote, prefix) => {
     if (!Array.isArray(list)) return [];
-    return list.map((item) => {
-      const { annotated, checked, verified } = verifyItemQuote(rawText, item, requireQuote);
-      if (checked) {
-        totalQuotes += 1;
-        if (verified) {
-          verifiedCount += 1;
-        } else {
-          unmatchedCount += 1;
+    return list
+      .filter((item) => item && typeof item === "object" && !Array.isArray(item))
+      .map((item, idx) => {
+        const normalizedItem = {
+          ...item,
+          id:
+            typeof item.id === "string" && item.id.trim()
+              ? item.id
+              : `${prefix}${idx + 1}`,
+        };
+        const { annotated, checked, verified } = verifyItemQuote(
+          rawText,
+          normalizedItem,
+          requireQuote
+        );
+        if (checked) {
+          totalQuotes += 1;
+          if (verified) {
+            verifiedCount += 1;
+          } else {
+            unmatchedCount += 1;
+          }
         }
-      }
-      return annotated;
-    });
+        return annotated;
+      });
   };
 
   const verifiedAnalysis = {
     ...safeAnalysis,
-    confirmed: auditList(safeAnalysis.confirmed, true),
-    unclear: auditList(safeAnalysis.unclear, true),
-    deliverables: auditList(safeAnalysis.deliverables, true),
-    briefFields: auditList(safeAnalysis.briefFields, false),
-    responsibilities: auditList(safeAnalysis.responsibilities, false),
+    confirmed: auditList(safeAnalysis.confirmed, true, "c"),
+    unclear: auditList(safeAnalysis.unclear, true, "u"),
+    missing: Array.isArray(safeAnalysis.missing)
+      ? safeAnalysis.missing.filter((m) => m && typeof m === "object")
+      : [],
+    deliverables: auditList(safeAnalysis.deliverables, true, "d"),
+    briefFields: auditList(safeAnalysis.briefFields, false, "bf"),
+    responsibilities: auditList(safeAnalysis.responsibilities, false, "r"),
+    clientQuestions: Array.isArray(safeAnalysis.clientQuestions)
+      ? safeAnalysis.clientQuestions.filter((q) => q && typeof q === "object")
+      : [],
   };
 
   return {
