@@ -7,16 +7,19 @@ import briefRoutes from "./routes/briefRoutes.js";
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 
-// Allow configured frontend origin(s) (comma-separated) or all origins during local development.
-const rawCorsOrigin = process.env.CLIENT_ORIGIN?.trim();
+// Allow configured frontend origin(s) via CLIENT_URL or CLIENT_ORIGIN (comma-separated),
+// stripping trailing slashes so Vercel/Render URLs match browser Origin headers cleanly.
+const rawCorsOrigin =
+  process.env.CLIENT_URL?.trim() || process.env.CLIENT_ORIGIN?.trim();
 const corsOrigin = !rawCorsOrigin
   ? "*"
-  : rawCorsOrigin.includes(",")
-    ? rawCorsOrigin.split(",").map((o) => o.trim()).filter(Boolean)
-    : rawCorsOrigin;
+  : rawCorsOrigin
+      .split(",")
+      .map((o) => o.trim().replace(/\/+$/, ""))
+      .filter(Boolean);
 app.use(
   cors({
-    origin: corsOrigin,
+    origin: corsOrigin.length === 1 ? corsOrigin[0] : corsOrigin,
   })
 );
 
