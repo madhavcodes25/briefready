@@ -1,8 +1,11 @@
 /**
  * @fileoverview Deterministic, zero-hallucination quote verification engine.
- * Ensures every AI-extracted quote is grounded in the client's raw text before
- * it can be surfaced as confirmed scope, and builds lossless highlight ranges.
+ * Ensures every AI-extracted quote is grounded in the client's raw text (or
+ * corresponding follow-up reply turn) before it can be surfaced as confirmed scope,
+ * and builds lossless highlight ranges across multi-turn conversations.
  */
+
+const ORIGINAL_SOURCE_LABEL = "Original Request";
 
 /**
  * Normalizes a string by converting smart quotes to ASCII, lowercasing,
@@ -56,7 +59,7 @@ function normalizeWithIndexMap(text) {
  * 2. Normalized match (lowercase, ASCII quotes, collapsed whitespace) mapped back to raw indices
  * 3. Safety fallback flagging unverified/hallucinated quotes
  *
- * @param {string} rawText - The original client message or brief.
+ * @param {string} rawText - The original client message or reply text.
  * @param {string|null|undefined} quote - The extracted quote to verify.
  * @returns {{
  *   verified: boolean,
@@ -119,14 +122,14 @@ export function findQuoteSpan(rawText, quote) {
 }
 
 /**
- * Verifies a single item's quote against `rawText` and returns an annotated clone.
+ * Verifies a single item's quote against its target source text and returns an annotated clone.
  *
- * @param {string} rawText
+ * @param {string} sourceText
  * @param {object} item
  * @param {boolean} requireQuote - Whether a missing/null quote should be treated as unmatched.
  * @returns {{ annotated: object, checked: boolean, verified: boolean }}
  */
-function verifyItemQuote(rawText, item, requireQuote) {
+function verifyItemQuote(sourceText, item, requireQuote) {
   const hasQuote = typeof item?.quote === "string" && item.quote.trim() !== "";
   if (!hasQuote && !requireQuote) {
     return {
@@ -136,7 +139,7 @@ function verifyItemQuote(rawText, item, requireQuote) {
     };
   }
 
-  const span = findQuoteSpan(rawText, item?.quote);
+  const span = findQuoteSpan(sourceText, item?.quote);
   return {
     annotated: {
       ...item,
@@ -148,11 +151,37 @@ function verifyItemQuote(rawText, item, requireQuote) {
 }
 
 /**
- * Audits all quote-bearing sections of an analysis object against `rawText`.
- * Never mutates the input `analysis`.
+ * Builds a lookup map of `"Original Request"` and `"Reply #N"` labels to source text strings.
+ *
+ * @param {string} rawText
+ * @param {Array<{ replyNumber?: number, label?: string, text?: string }>} replies
+ * @returns {Map<string, string>}
+ */
+function buildSourceTextMap(rawText, replies) {
+  const map = new Map();
+  map.set(ORIGINAL_SOURCE_LABEL, typeof rawText === "string" ? rawText : "");
+
+  if (Array.isArray(replies)) {
+    replies.forEach((reply, idx) => {
+      if (!reply || typeof reply !== "object") return;
+      const label =
+        typeof reply.label === "string" && reply.label.trim()
+          ? reply.label.trim()
+          : `Reply #${reply.replyNumber ?? idx + 1}`;
+      map.set(label, typeof reply.text === "string" ? reply.text : "");
+    });
+  }
+
+  return map;
+}
+
+/**
+ * Audits all quote-bearing sections of an analysis object against `rawText` and any
+ * follow-up `replies` (`Reply #1`, `Reply #2`, ...). Never mutates the input `analysis`.
  *
  * @param {string} rawText - The original client input text.
  * @param {object} analysis - Parsed analysis conforming to the BriefReady data contract.
+ * @param {Array<{ replyNumber?: number, label?: string, text: string }>} [replies=[]] - Optional follow-up replies.
  * @returns {{
  *   verifiedAnalysis: object,
  *   verificationSummary: {
@@ -163,11 +192,30 @@ function verifyItemQuote(rawText, item, requireQuote) {
  *   }
  * }}
  */
-export function verifyAnalysisQuotes(rawText, analysis) {
+export function verifyAnalysisQuotes(rawText, analysis, replies = []) {
   const safeAnalysis = analysis && typeof analysis === "object" ? analysis : {};
+  const sourceMap = buildSourceTextMap(rawText, replies);
+
   let totalQuotes = 0;
   let verifiedCount = 0;
   let unmatchedCount = 0;
+
+  const getSourceText = (item) => {
+    const label = item?.sourceLabel;
+    if (typeof label === "string" && sourceMap.has(label)) {
+      return sourceMap.get(label);
+    }
+    return sourceMap.get(ORIGINAL_SOURCE_LABEL);
+  };
+
+  const recordOutcome = (verified) => {
+    totalQuotes += 1;
+    if (verified) {
+      verifiedCount += 1;
+    } else {
+      unmatchedCount += 1;
+    }
+  };
 
   const auditList = (list, requireQuote, prefix) => {
     if (!Array.isArray(list)) return [];
@@ -182,19 +230,67 @@ export function verifyAnalysisQuotes(rawText, analysis) {
               : `${prefix}${idx + 1}`,
         };
         const { annotated, checked, verified } = verifyItemQuote(
-          rawText,
+          getSourceText(normalizedItem),
           normalizedItem,
           requireQuote
         );
         if (checked) {
-          totalQuotes += 1;
-          if (verified) {
-            verifiedCount += 1;
-          } else {
-            unmatchedCount += 1;
-          }
+          recordOutcome(verified);
         }
         return annotated;
+      });
+  };
+
+  const auditContradictions = (list) => {
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((item) => item && typeof item === "object" && !Array.isArray(item))
+      .map((item, idx) => {
+        const id =
+          typeof item.id === "string" && item.id.trim() ? item.id : `x${idx + 1}`;
+        const sourceText = getSourceText(item);
+        const spanA = findQuoteSpan(sourceText, item.quoteA);
+        const spanB = findQuoteSpan(sourceText, item.quoteB);
+        recordOutcome(spanA.verified);
+        recordOutcome(spanB.verified);
+        const bothVerified = spanA.verified && spanB.verified;
+
+        return {
+          ...item,
+          id,
+          verifiedA: spanA.verified,
+          startIndexA: spanA.startIndex,
+          endIndexA: spanA.endIndex,
+          verifiedB: spanB.verified,
+          startIndexB: spanB.startIndex,
+          endIndexB: spanB.endIndex,
+          verified: bothVerified,
+          statusFlag: bothVerified ? null : "Unverified — Needs Review",
+        };
+      });
+  };
+
+  const auditQuestions = (list) => {
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((q) => q && typeof q === "object" && !Array.isArray(q))
+      .map((q, idx) => {
+        const id =
+          typeof q.id === "string" && q.id.trim() ? q.id : `q${idx + 1}`;
+        if (q.answered !== true) {
+          return { ...q, id };
+        }
+        const sourceText = getSourceText(q);
+        const span = findQuoteSpan(sourceText, q.answerQuote);
+        recordOutcome(span.verified);
+        return {
+          ...q,
+          id,
+          answerVerified: span.verified,
+          answerStartIndex: span.startIndex,
+          answerEndIndex: span.endIndex,
+          answerStatusFlag: span.statusFlag,
+        };
       });
   };
 
@@ -208,9 +304,9 @@ export function verifyAnalysisQuotes(rawText, analysis) {
     deliverables: auditList(safeAnalysis.deliverables, true, "d"),
     briefFields: auditList(safeAnalysis.briefFields, false, "bf"),
     responsibilities: auditList(safeAnalysis.responsibilities, false, "r"),
-    clientQuestions: Array.isArray(safeAnalysis.clientQuestions)
-      ? safeAnalysis.clientQuestions.filter((q) => q && typeof q === "object")
-      : [],
+    contradictions: auditContradictions(safeAnalysis.contradictions),
+    hiddenDependencies: auditList(safeAnalysis.hiddenDependencies, true, "hd"),
+    clientQuestions: auditQuestions(safeAnalysis.clientQuestions),
   };
 
   return {
@@ -226,13 +322,14 @@ export function verifyAnalysisQuotes(rawText, analysis) {
 
 /**
  * Builds sorted, strictly non-overlapping text segments for highlighting verified
- * confirmed and unclear quotes inside `rawText`.
- * Joining `segments.map(s => s.text).join("")` is guaranteed to equal `rawText`.
+ * confirmed and unclear quotes inside `text` for a given conversation turn.
+ * Joining `segments.map(s => s.text).join("")` is guaranteed to equal `text`.
  * When spans from `confirmed` and `unclear` overlap or share identical bounds,
  * `"unclear"` takes priority while preserving all IDs in `itemIds`.
  *
- * @param {string} rawText - The original client input text.
+ * @param {string} text - The text of the conversation turn being rendered.
  * @param {object} verifiedAnalysis - Output `verifiedAnalysis` from `verifyAnalysisQuotes`.
+ * @param {string | null} [sourceLabel=null] - Turn label (`null`/`"Original Request"` for rawText, or `"Reply #1"`, etc.).
  * @returns {Array<{
  *   text: string,
  *   type: "plain" | "confirmed" | "unclear",
@@ -240,29 +337,38 @@ export function verifyAnalysisQuotes(rawText, analysis) {
  *   itemIds: string[]
  * }>}
  */
-export function buildHighlightRanges(rawText, verifiedAnalysis) {
-  if (typeof rawText !== "string" || rawText.length === 0) {
+export function buildHighlightRanges(text, verifiedAnalysis, sourceLabel = null) {
+  if (typeof text !== "string" || text.length === 0) {
     return [];
   }
 
+  const isOriginalTurn = !sourceLabel || sourceLabel === ORIGINAL_SOURCE_LABEL;
+  const matchesTurn = (item) => {
+    const itemLabel = item?.sourceLabel;
+    if (isOriginalTurn) {
+      return !itemLabel || itemLabel === ORIGINAL_SOURCE_LABEL;
+    }
+    return itemLabel === sourceLabel;
+  };
+
   const spans = [];
+  const pushSpan = (type, id, startIndex, endIndex) => {
+    if (
+      typeof startIndex === "number" &&
+      typeof endIndex === "number" &&
+      startIndex >= 0 &&
+      endIndex > startIndex &&
+      endIndex <= text.length
+    ) {
+      spans.push({ type, id, startIndex, endIndex });
+    }
+  };
+
   const collectSpans = (items, type) => {
     if (!Array.isArray(items)) return;
     for (const item of items) {
-      if (
-        item?.verified === true &&
-        typeof item.startIndex === "number" &&
-        typeof item.endIndex === "number" &&
-        item.startIndex >= 0 &&
-        item.endIndex > item.startIndex &&
-        item.endIndex <= rawText.length
-      ) {
-        spans.push({
-          type,
-          id: item.id,
-          startIndex: item.startIndex,
-          endIndex: item.endIndex,
-        });
+      if (item?.verified === true && matchesTurn(item)) {
+        pushSpan(type, item.id, item.startIndex, item.endIndex);
       }
     }
   };
@@ -270,12 +376,43 @@ export function buildHighlightRanges(rawText, verifiedAnalysis) {
   collectSpans(verifiedAnalysis?.unclear, "unclear");
   collectSpans(verifiedAnalysis?.confirmed, "confirmed");
 
-  if (spans.length === 0) {
-    return [{ text: rawText, type: "plain", itemId: null, itemIds: [] }];
+  if (Array.isArray(verifiedAnalysis?.contradictions)) {
+    for (const c of verifiedAnalysis.contradictions) {
+      if (!matchesTurn(c)) continue;
+      if (c?.verifiedA) pushSpan("unclear", c.id, c.startIndexA, c.endIndexA);
+      if (c?.verifiedB) pushSpan("unclear", c.id, c.startIndexB, c.endIndexB);
+    }
   }
 
-  // Collect all unique boundary indices across rawText and active spans
-  const boundarySet = new Set([0, rawText.length]);
+  if (Array.isArray(verifiedAnalysis?.hiddenDependencies)) {
+    for (const hd of verifiedAnalysis.hiddenDependencies) {
+      if (hd?.verified === true && matchesTurn(hd)) {
+        pushSpan("unclear", hd.id, hd.startIndex, hd.endIndex);
+      }
+    }
+  }
+
+  // On reply turns, also highlight verified briefFields, deliverables, responsibilities, and answered questions
+  if (!isOriginalTurn) {
+    collectSpans(verifiedAnalysis?.briefFields, "confirmed");
+    collectSpans(verifiedAnalysis?.deliverables, "confirmed");
+    collectSpans(verifiedAnalysis?.responsibilities, "confirmed");
+
+    if (Array.isArray(verifiedAnalysis?.clientQuestions)) {
+      for (const q of verifiedAnalysis.clientQuestions) {
+        if (q?.answered === true && q?.answerVerified === true && matchesTurn(q)) {
+          pushSpan("confirmed", q.id, q.answerStartIndex, q.answerEndIndex);
+        }
+      }
+    }
+  }
+
+  if (spans.length === 0) {
+    return [{ text, type: "plain", itemId: null, itemIds: [] }];
+  }
+
+  // Collect all unique boundary indices across text and active spans
+  const boundarySet = new Set([0, text.length]);
   for (const s of spans) {
     boundarySet.add(s.startIndex);
     boundarySet.add(s.endIndex);
@@ -291,7 +428,7 @@ export function buildHighlightRanges(rawText, verifiedAnalysis) {
     const covering = spans.filter((s) => s.startIndex <= start && s.endIndex >= end);
     if (covering.length === 0) {
       rawSegments.push({
-        text: rawText.slice(start, end),
+        text: text.slice(start, end),
         type: "plain",
         itemId: null,
         itemIds: [],
@@ -306,7 +443,7 @@ export function buildHighlightRanges(rawText, verifiedAnalysis) {
       );
 
       rawSegments.push({
-        text: rawText.slice(start, end),
+        text: text.slice(start, end),
         type,
         itemId: orderedIds[0] ?? null,
         itemIds: orderedIds,

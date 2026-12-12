@@ -3,7 +3,7 @@ import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
 import { isDBConnected } from "../config/db.js";
 import BriefDraft from "../models/BriefDraft.js";
-import { analyzeRequest } from "../services/geminiService.js";
+import { analyzeRequest, mergeClientReply } from "../services/geminiService.js";
 
 const router = express.Router();
 
@@ -90,12 +90,78 @@ router.post("/analyze", analyzeRateLimiter, async (req, res, next) => {
 });
 
 /**
+ * POST /api/merge-reply
+ * Merges a client's follow-up reply into the existing analysis without overwriting
+ * unrelated confirmed facts.
+ */
+router.post("/merge-reply", analyzeRateLimiter, async (req, res, next) => {
+  try {
+    const {
+      originalRawText,
+      currentAnalysis,
+      clientReplyText,
+      replyNumber = 1,
+    } = req.body ?? {};
+
+    if (typeof originalRawText !== "string" || originalRawText.trim().length === 0) {
+      return res.status(400).json({
+        error: "originalRawText is required and must be a non-empty string.",
+      });
+    }
+
+    if (
+      !currentAnalysis ||
+      typeof currentAnalysis !== "object" ||
+      Array.isArray(currentAnalysis)
+    ) {
+      return res.status(400).json({
+        error: "currentAnalysis object is required.",
+      });
+    }
+
+    if (typeof clientReplyText !== "string" || clientReplyText.trim().length < 2) {
+      return res.status(400).json({
+        error: "clientReplyText is required and must be at least 2 characters long.",
+      });
+    }
+
+    const trimmedReply = clientReplyText.trim();
+    if (trimmedReply.length > MAX_RAW_TEXT_LENGTH) {
+      return res.status(400).json({
+        error: `clientReplyText must not exceed ${MAX_RAW_TEXT_LENGTH} characters.`,
+      });
+    }
+
+    const parsedReplyNumber = Number.isInteger(Number(replyNumber)) && Number(replyNumber) >= 1
+      ? Number(replyNumber)
+      : 1;
+
+    const mergedAnalysis = await mergeClientReply({
+      originalRawText: originalRawText.trim(),
+      currentAnalysis,
+      clientReplyText: trimmedReply,
+      replyNumber: parsedReplyNumber,
+    });
+
+    return res.json({
+      analysis: mergedAnalysis,
+      replyNumber: parsedReplyNumber,
+      sourceLabel: `Reply #${parsedReplyNumber}`,
+      clientReplyText: trimmedReply,
+      mergedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
  * POST /api/drafts
  * Saves `{ rawText, analysis, updatedBrief }` to MongoDB and returns the created `_id`.
  */
 router.post("/drafts", requireDatabase, async (req, res, next) => {
   try {
-    const { rawText, analysis, updatedBrief = null } = req.body ?? {};
+    const { rawText, replies = [], analysis, updatedBrief = null } = req.body ?? {};
 
     if (typeof rawText !== "string" || rawText.trim().length === 0) {
       return res.status(400).json({
@@ -115,6 +181,7 @@ router.post("/drafts", requireDatabase, async (req, res, next) => {
     const draft = await BriefDraft.create({
       projectTitle,
       rawText: rawText.trim(),
+      replies: Array.isArray(replies) ? replies : [],
       analysis,
       updatedBrief,
     });

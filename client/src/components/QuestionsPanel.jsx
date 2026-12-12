@@ -108,19 +108,31 @@ export default function QuestionsPanel({ verifiedAnalysis }) {
                 PRIORITY_BADGE[q.priority] || PRIORITY_BADGE.Medium;
               const options = Array.isArray(q.options) ? q.options : [];
               const chosenIdx = selectedOptions[q.id];
+              const isAnswered = q.answered === true;
 
               return (
                 <div
                   key={q.id}
-                  className="rounded-xl border border-slate-200 bg-white p-4"
+                  className={`rounded-xl border p-4 transition-colors ${
+                    isAnswered
+                      ? "border-emerald-200 bg-emerald-50/40"
+                      : "border-slate-200 bg-white"
+                  }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeStyle}`}
-                      >
-                        {q.priority || "Medium"}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isAnswered ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          <Check className="h-3 w-3" />
+                          Answered{q.sourceLabel ? ` in ${q.sourceLabel}` : ""}
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeStyle}`}
+                        >
+                          {q.priority || "Medium"}
+                        </span>
+                      )}
                       {q.resolvesField && (
                         <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                           Resolves: {q.resolvesField}
@@ -132,11 +144,23 @@ export default function QuestionsPanel({ verifiedAnalysis }) {
                     </span>
                   </div>
 
-                  <p className="text-sm font-medium text-slate-900">
+                  <p
+                    className={`text-sm font-medium ${
+                      isAnswered
+                        ? "line-through text-slate-400"
+                        : "text-slate-900"
+                    }`}
+                  >
                     {q.question}
                   </p>
 
-                  {options.length > 0 && (
+                  {isAnswered && q.answerQuote && (
+                    <p className="mt-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs text-emerald-800 italic">
+                      Client replied: "{q.answerQuote}"
+                    </p>
+                  )}
+
+                  {!isAnswered && options.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-2">
                       {options.map((opt, idx) => {
                         const letter = String.fromCharCode(65 + idx);

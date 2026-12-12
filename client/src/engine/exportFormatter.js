@@ -33,7 +33,7 @@ export function formatClientQuestions(analysis, channel = "whatsapp") {
   const projectTitle = analysis?.projectTitle || "your project";
   const questions = Array.isArray(analysis?.clientQuestions)
     ? analysis.clientQuestions
-        .filter((q) => q && typeof q === "object")
+        .filter((q) => q && typeof q === "object" && q.answered !== true)
         .sort(
           (a, b) =>
             (PRIORITY_ORDER[a?.priority] ?? 99) - (PRIORITY_ORDER[b?.priority] ?? 99)

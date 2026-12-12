@@ -17,6 +17,16 @@ const briefDraftSchema = new mongoose.Schema(
       type: String,
       required: [true, "rawText is required"],
     },
+    replies: {
+      type: [
+        {
+          replyNumber: { type: Number, required: true },
+          label: { type: String, required: true },
+          text: { type: String, required: true },
+        },
+      ],
+      default: [],
+    },
     analysis: {
       type: mongoose.Schema.Types.Mixed,
       required: [true, "analysis is required"],

@@ -1,9 +1,14 @@
 import { GoogleGenAI } from "@google/genai";
 import {
   BRIEF_SYSTEM_INSTRUCTION,
+  MERGE_REPLY_SYSTEM_INSTRUCTION,
   buildBriefUserPrompt,
+  buildMergeReplyPrompt,
 } from "../prompts/briefPrompt.js";
-import { briefResponseSchema } from "../schemas/briefSchema.js";
+import {
+  briefResponseSchema,
+  mergeReplyResponseSchema,
+} from "../schemas/briefSchema.js";
 
 const MODEL_NAME = "gemini-2.5-flash";
 const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 45000;
@@ -63,22 +68,22 @@ function normalizeWithIndexMap(text) {
 }
 
 /**
- * Verifies that a quote is a true verbatim substring of `rawText`.
+ * Verifies that a quote is a true verbatim substring of `sourceText`.
  * Checks exact match first, then normalized (casing, smart quotes, whitespace)
- * match to recover the exact slice from `rawText`; otherwise returns null.
+ * match to recover the exact slice from `sourceText`; otherwise returns null.
  *
- * @param {string} rawText
+ * @param {string} sourceText
  * @param {string | null | undefined} quote
  * @returns {string | null}
  */
-function sanitizeVerbatimQuote(rawText, quote) {
-  if (typeof quote !== "string" || quote.trim().length === 0) {
+function sanitizeVerbatimQuote(sourceText, quote) {
+  if (typeof sourceText !== "string" || typeof quote !== "string" || quote.trim().length === 0) {
     return null;
   }
-  if (rawText.includes(quote)) {
+  if (sourceText.includes(quote)) {
     return quote;
   }
-  const { normalized: normRaw, spans } = normalizeWithIndexMap(rawText);
+  const { normalized: normRaw, spans } = normalizeWithIndexMap(sourceText);
   const { normalized: normQuote } = normalizeWithIndexMap(quote);
 
   if (normQuote.length > 0) {
@@ -86,10 +91,51 @@ function sanitizeVerbatimQuote(rawText, quote) {
     if (normIndex !== -1) {
       const startIndex = spans[normIndex].start;
       const endIndex = spans[normIndex + normQuote.length - 1].end;
-      return rawText.slice(startIndex, endIndex);
+      return sourceText.slice(startIndex, endIndex);
     }
   }
   return null;
+}
+
+/**
+ * Resolves a quote across the current reply text or original text,
+ * preserving/assigning `sourceLabel` accurately.
+ *
+ * @param {string} rawText
+ * @param {string | null | undefined} quote
+ * @param {string | null | undefined} itemSourceLabel
+ * @param {string | null} replyText
+ * @param {string | null} replyLabel
+ * @returns {{ quote: string | null, sourceLabel: string | null }}
+ */
+function resolveSourceQuote(rawText, quote, itemSourceLabel, replyText = null, replyLabel = null) {
+  if (typeof quote !== "string" || quote.trim().length === 0) {
+    return { quote: null, sourceLabel: itemSourceLabel || null };
+  }
+
+  if (replyText && replyLabel && itemSourceLabel === replyLabel) {
+    const inReply = sanitizeVerbatimQuote(replyText, quote);
+    if (inReply) {
+      return { quote: inReply, sourceLabel: replyLabel };
+    }
+  }
+
+  const inRaw = sanitizeVerbatimQuote(rawText, quote);
+  if (inRaw) {
+    return {
+      quote: inRaw,
+      sourceLabel: itemSourceLabel && itemSourceLabel !== replyLabel ? itemSourceLabel : null,
+    };
+  }
+
+  if (replyText && replyLabel) {
+    const inReply = sanitizeVerbatimQuote(replyText, quote);
+    if (inReply) {
+      return { quote: inReply, sourceLabel: replyLabel };
+    }
+  }
+
+  return { quote: null, sourceLabel: itemSourceLabel || null };
 }
 
 /**
@@ -156,28 +202,48 @@ function safeParseAnalysisJson(rawResponseText) {
  *
  * @param {object} parsed
  * @param {string} rawText
+ * @param {{ replyText?: string | null, replyLabel?: string | null, previousAnalysis?: object | null }} [mergeContext]
  * @returns {object}
  */
-function enforceContractGuards(parsed, rawText) {
-  const confirmed = safeObjectArray(parsed.confirmed).map((item, idx) => ({
-    ...item,
-    id: safeString(item.id, `c${idx + 1}`),
-    category: safeString(item.category, "Fact"),
-    statement: safeString(item.statement, "Unspecified detail"),
-    quote: sanitizeVerbatimQuote(rawText, item.quote) ?? safeString(item.quote, ""),
-  }));
+function enforceContractGuards(parsed, rawText, mergeContext = {}) {
+  const { replyText = null, replyLabel = null, previousAnalysis = null } = mergeContext;
 
-  const unclear = safeObjectArray(parsed.unclear).map((item, idx) => ({
-    ...item,
-    id: safeString(item.id, `u${idx + 1}`),
-    term: safeString(item.term, "Vague term"),
-    quote: sanitizeVerbatimQuote(rawText, item.quote) ?? safeString(item.quote, ""),
-    whyUnclear: safeString(item.whyUnclear, "Scope ambiguity requires clarification."),
-    assumptionTrap: safeString(
-      item.assumptionTrap,
-      "Guessing without confirmation risks scope rework."
-    ),
-  }));
+  const prevDeliverableMap = new Map(
+    safeObjectArray(previousAnalysis?.deliverables).map((d) => [d.id, Boolean(d.completed)])
+  );
+  const prevQuotedFieldMap = new Map(
+    safeObjectArray(previousAnalysis?.briefFields)
+      .filter((f) => f.provenance === "Client Quoted")
+      .map((f) => [f.id, f])
+  );
+
+  const confirmed = safeObjectArray(parsed.confirmed).map((item, idx) => {
+    const resolved = resolveSourceQuote(rawText, item.quote, item.sourceLabel, replyText, replyLabel);
+    return {
+      ...item,
+      id: safeString(item.id, `c${idx + 1}`),
+      category: safeString(item.category, "Fact"),
+      statement: safeString(item.statement, "Unspecified detail"),
+      quote: resolved.quote ?? safeString(item.quote, ""),
+      ...(resolved.sourceLabel ? { sourceLabel: resolved.sourceLabel } : {}),
+    };
+  });
+
+  const unclear = safeObjectArray(parsed.unclear).map((item, idx) => {
+    const resolved = resolveSourceQuote(rawText, item.quote, item.sourceLabel, replyText, replyLabel);
+    return {
+      ...item,
+      id: safeString(item.id, `u${idx + 1}`),
+      term: safeString(item.term, "Vague term"),
+      quote: resolved.quote ?? safeString(item.quote, ""),
+      whyUnclear: safeString(item.whyUnclear, "Scope ambiguity requires clarification."),
+      assumptionTrap: safeString(
+        item.assumptionTrap,
+        "Guessing without confirmation risks scope rework."
+      ),
+      ...(resolved.sourceLabel ? { sourceLabel: resolved.sourceLabel } : {}),
+    };
+  });
 
   const missing = safeObjectArray(parsed.missing).map((item, idx) => ({
     ...item,
@@ -188,13 +254,47 @@ function enforceContractGuards(parsed, rawText) {
   }));
 
   const briefFields = safeObjectArray(parsed.briefFields).map((field, idx) => {
-    const validQuote = sanitizeVerbatimQuote(rawText, field.quote);
     const id = safeString(field.id, `bf${idx + 1}`);
     const label = safeString(field.label, "Scope Field");
+    const resolved = resolveSourceQuote(
+      rawText,
+      field.quote,
+      field.sourceLabel,
+      replyText,
+      replyLabel
+    );
+
+    // Protect previously Client Quoted fields from accidental model erasure during merge.
+    const prevQuoted = prevQuotedFieldMap.get(id);
+    if (
+      prevQuoted &&
+      !resolved.quote &&
+      field.sourceLabel !== replyLabel
+    ) {
+      return prevQuoted;
+    }
+
+    // Earlier turns (e.g. Reply #1 during Reply #2 merge) keep their existing quoted value.
+    const isEarlierTurnQuoted =
+      prevQuoted &&
+      prevQuoted.sourceLabel &&
+      prevQuoted.sourceLabel !== replyLabel &&
+      field.sourceLabel === prevQuoted.sourceLabel &&
+      field.provenance === "Client Quoted";
+
+    if (isEarlierTurnQuoted) {
+      return {
+        ...prevQuoted,
+        ...field,
+        id,
+        label,
+      };
+    }
+
     const isTbc =
       field.provenance === "TBC" ||
       field.value === "To be confirmed" ||
-      !validQuote;
+      !resolved.quote;
 
     if (isTbc) {
       return {
@@ -204,6 +304,7 @@ function enforceContractGuards(parsed, rawText) {
         value: "To be confirmed",
         quote: null,
         provenance: "TBC",
+        sourceLabel: null,
       };
     }
 
@@ -211,27 +312,32 @@ function enforceContractGuards(parsed, rawText) {
       ...field,
       id,
       label,
-      value: safeString(field.value, validQuote),
-      quote: validQuote,
+      value: safeString(field.value, resolved.quote),
+      quote: resolved.quote,
       provenance: "Client Quoted",
+      ...(resolved.sourceLabel ? { sourceLabel: resolved.sourceLabel } : {}),
     };
   });
 
-  const deliverables = safeObjectArray(parsed.deliverables).map((item, idx) => ({
-    ...item,
-    id: safeString(item.id, `d${idx + 1}`),
-    title: safeString(item.title, "Untitled Deliverable"),
-    quote: sanitizeVerbatimQuote(rawText, item.quote) ?? safeString(item.quote, ""),
-    definitionOfDone: safeString(
-      item.definitionOfDone,
-      "Acceptance criteria To be confirmed."
-    ),
-    // Deliverables always start unchecked regardless of model output.
-    completed: false,
-  }));
+  const deliverables = safeObjectArray(parsed.deliverables).map((item, idx) => {
+    const id = safeString(item.id, `d${idx + 1}`);
+    const resolved = resolveSourceQuote(rawText, item.quote, item.sourceLabel, replyText, replyLabel);
+    return {
+      ...item,
+      id,
+      title: safeString(item.title, "Untitled Deliverable"),
+      quote: resolved.quote ?? safeString(item.quote, ""),
+      definitionOfDone: safeString(
+        item.definitionOfDone,
+        "Acceptance criteria To be confirmed."
+      ),
+      completed: previousAnalysis ? Boolean(prevDeliverableMap.get(id)) : false,
+      ...(resolved.sourceLabel ? { sourceLabel: resolved.sourceLabel } : {}),
+    };
+  });
 
   const responsibilities = safeObjectArray(parsed.responsibilities).map((item, idx) => {
-    const validQuote = sanitizeVerbatimQuote(rawText, item.quote);
+    const resolved = resolveSourceQuote(rawText, item.quote, item.sourceLabel, replyText, replyLabel);
     const owner = ["Client", "Builder", "TBC"].includes(item.owner)
       ? item.owner
       : "TBC";
@@ -240,23 +346,68 @@ function enforceContractGuards(parsed, rawText) {
       id: safeString(item.id, `r${idx + 1}`),
       item: safeString(item.item, "Project Responsibility"),
       owner,
-      quote: owner === "TBC" ? null : validQuote,
+      quote: owner === "TBC" ? null : (resolved.quote ?? item.quote ?? null),
+      ...(owner !== "TBC" && resolved.sourceLabel ? { sourceLabel: resolved.sourceLabel } : {}),
     };
   });
 
-  const clientQuestions = safeObjectArray(parsed.clientQuestions).map((q, idx) => ({
-    ...q,
-    id: safeString(q.id, `q${idx + 1}`),
-    priority: ["High", "Medium", "Low"].includes(q.priority) ? q.priority : "Medium",
-    question: safeString(q.question, "Please clarify this requirement."),
-    options: Array.isArray(q.options)
-      ? q.options.filter((opt) => typeof opt === "string" && opt.trim().length > 0)
-      : [],
-    resolvesField: safeString(q.resolvesField, "Project Scope"),
-  }));
+  const clientQuestions = safeObjectArray(parsed.clientQuestions).map((q, idx) => {
+    const answered = Boolean(q.answered);
+    const resolvedAnswer = answered
+      ? resolveSourceQuote(rawText, q.answerQuote, q.sourceLabel || replyLabel, replyText, replyLabel)
+      : { quote: null, sourceLabel: q.sourceLabel || null };
+    return {
+      ...q,
+      id: safeString(q.id, `q${idx + 1}`),
+      priority: ["High", "Medium", "Low"].includes(q.priority) ? q.priority : "Medium",
+      question: safeString(q.question, "Please clarify this requirement."),
+      options: Array.isArray(q.options)
+        ? q.options.filter((opt) => typeof opt === "string" && opt.trim().length > 0)
+        : [],
+      resolvesField: safeString(q.resolvesField, "Project Scope"),
+      answered,
+      answerQuote: answered ? (resolvedAnswer.quote ?? q.answerQuote ?? null) : null,
+      ...(answered && resolvedAnswer.sourceLabel ? { sourceLabel: resolvedAnswer.sourceLabel } : {}),
+    };
+  });
+
+  const contradictions = safeObjectArray(parsed.contradictions).map((item, idx) => {
+    const resolvedA = resolveSourceQuote(rawText, item.quoteA, item.sourceLabel, replyText, replyLabel);
+    const resolvedB = resolveSourceQuote(rawText, item.quoteB, item.sourceLabel, replyText, replyLabel);
+    const label = resolvedA.sourceLabel || resolvedB.sourceLabel || item.sourceLabel || null;
+    return {
+      ...item,
+      id: safeString(item.id, `x${idx + 1}`),
+      title: safeString(item.title, "Scope Conflict"),
+      quoteA: resolvedA.quote ?? safeString(item.quoteA, ""),
+      quoteB: resolvedB.quote ?? safeString(item.quoteB, ""),
+      explanation: safeString(
+        item.explanation,
+        "These client statements create conflicting expectations."
+      ),
+      ...(label ? { sourceLabel: label } : {}),
+    };
+  });
+
+  const hiddenDependencies = safeObjectArray(parsed.hiddenDependencies).map((item, idx) => {
+    const resolved = resolveSourceQuote(rawText, item.quote, item.sourceLabel, replyText, replyLabel);
+    return {
+      ...item,
+      id: safeString(item.id, `hd${idx + 1}`),
+      triggerFeature: safeString(item.triggerFeature, "Requested Feature"),
+      quote: resolved.quote ?? safeString(item.quote, ""),
+      unsettledDecisions: Array.isArray(item.unsettledDecisions)
+        ? item.unsettledDecisions.filter((d) => typeof d === "string" && d.trim().length > 0)
+        : [],
+      ...(resolved.sourceLabel ? { sourceLabel: resolved.sourceLabel } : {}),
+    };
+  });
 
   return {
-    projectTitle: safeString(parsed.projectTitle, "Untitled Brief"),
+    projectTitle: safeString(
+      parsed.projectTitle,
+      safeString(previousAnalysis?.projectTitle, "Untitled Brief")
+    ),
     confirmed,
     unclear,
     missing,
@@ -264,16 +415,15 @@ function enforceContractGuards(parsed, rawText) {
     deliverables,
     responsibilities,
     clientQuestions,
+    contradictions,
+    hiddenDependencies,
   };
 }
 
 /**
- * Analyzes a raw client message using Gemini 2.5 Flash with strict JSON schema enforcement.
- *
- * @param {string} rawText - Client message text (10 to 6000 characters).
- * @returns {Promise<object>} Structured `analysis` object matching docs/CONTRACT.md.
+ * Shared Gemini invocation helper with timeout and normalized error mapping.
  */
-export async function analyzeRequest(rawText) {
+async function callGeminiJson({ contents, systemInstruction, responseSchema }) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new ServiceError(
@@ -288,11 +438,11 @@ export async function analyzeRequest(rawText) {
   try {
     response = await ai.models.generateContent({
       model: MODEL_NAME,
-      contents: buildBriefUserPrompt(rawText),
+      contents,
       config: {
-        systemInstruction: BRIEF_SYSTEM_INSTRUCTION,
+        systemInstruction,
         responseMimeType: "application/json",
-        responseSchema: briefResponseSchema,
+        responseSchema,
         temperature: 0.1,
         httpOptions: { timeout: GEMINI_TIMEOUT_MS },
         abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
@@ -320,6 +470,53 @@ export async function analyzeRequest(rawText) {
     );
   }
 
-  const parsed = safeParseAnalysisJson(response?.text);
+  return safeParseAnalysisJson(response?.text);
+}
+
+/**
+ * Analyzes a raw client message using Gemini 2.5 Flash with strict JSON schema enforcement.
+ *
+ * @param {string} rawText - Client message text (10 to 6000 characters).
+ * @returns {Promise<object>} Structured `analysis` object matching docs/CONTRACT.md.
+ */
+export async function analyzeRequest(rawText) {
+  const parsed = await callGeminiJson({
+    contents: buildBriefUserPrompt(rawText),
+    systemInstruction: BRIEF_SYSTEM_INSTRUCTION,
+    responseSchema: briefResponseSchema,
+  });
+
   return enforceContractGuards(parsed, rawText);
+}
+
+/**
+ * Merges a follow-up client reply into an existing BriefReady analysis,
+ * updating only answered fields/questions and preserving previously confirmed scope.
+ *
+ * @param {{ originalRawText: string, currentAnalysis: object, clientReplyText: string, replyNumber: number }} params
+ * @returns {Promise<object>}
+ */
+export async function mergeClientReply({
+  originalRawText,
+  currentAnalysis,
+  clientReplyText,
+  replyNumber,
+}) {
+  const replyLabel = `Reply #${replyNumber}`;
+  const parsed = await callGeminiJson({
+    contents: buildMergeReplyPrompt({
+      originalRawText,
+      currentAnalysis,
+      clientReplyText,
+      replyNumber,
+    }),
+    systemInstruction: MERGE_REPLY_SYSTEM_INSTRUCTION,
+    responseSchema: mergeReplyResponseSchema,
+  });
+
+  return enforceContractGuards(parsed, originalRawText, {
+    replyText: clientReplyText,
+    replyLabel,
+    previousAnalysis: currentAnalysis,
+  });
 }

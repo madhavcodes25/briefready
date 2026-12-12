@@ -67,6 +67,19 @@ export function analyzeRequest(rawText) {
 }
 
 /**
+ * Merges a follow-up client reply into the current analysis via `/api/merge-reply`.
+ * @param {{ originalRawText: string, currentAnalysis: object, clientReplyText: string, replyNumber: number }} payload
+ * @returns {Promise<{ analysis: object, replyNumber: number, sourceLabel: string, clientReplyText: string, mergedAt: string }>}
+ */
+export function mergeReply(payload) {
+  return requestJson("/api/merge-reply", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    timeoutMs: 50000,
+  });
+}
+
+/**
  * Saves a brief draft to MongoDB via `/api/drafts`.
  * @param {{ rawText: string, analysis: object, updatedBrief?: object | null }} payload
  * @returns {Promise<{ _id: string, projectTitle: string, createdAt: string }>}

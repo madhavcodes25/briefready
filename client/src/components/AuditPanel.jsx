@@ -7,11 +7,14 @@ import {
   ChevronUp,
   Quote,
   ShieldAlert,
+  GitCompareArrows,
+  Layers,
 } from "lucide-react";
 
 /**
  * Tab 1: Scope Audit
- * Displays Confirmed, Unclear, and Missing items with filter pills,
+ * Displays the Phase 2 Scope Conflicts & Hidden Dependencies ("Iceberg") callout,
+ * plus Confirmed, Unclear, and Missing items with filter pills,
  * clickable verbatim quote pills for Click-to-Trace, and expandable Assumption Traps.
  */
 export default function AuditPanel({
@@ -32,8 +35,16 @@ export default function AuditPanel({
   const missing = Array.isArray(verifiedAnalysis?.missing)
     ? verifiedAnalysis.missing.filter(Boolean)
     : [];
+  const contradictions = Array.isArray(verifiedAnalysis?.contradictions)
+    ? verifiedAnalysis.contradictions.filter(Boolean)
+    : [];
+  const hiddenDependencies = Array.isArray(verifiedAnalysis?.hiddenDependencies)
+    ? verifiedAnalysis.hiddenDependencies.filter(Boolean)
+    : [];
 
   const totalCount = confirmed.length + unclear.length + missing.length;
+  const hasIcebergsOrConflicts =
+    contradictions.length > 0 || hiddenDependencies.length > 0;
 
   useEffect(() => {
     if (!activeItemId) return;
@@ -76,6 +87,155 @@ export default function AuditPanel({
 
   return (
     <div className="space-y-5">
+      {/* Phase 2: Scope Conflicts & Hidden Dependencies Callout */}
+      {hasIcebergsOrConflicts && (
+        <section className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50/80 via-white to-amber-50/60 p-4 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
+                <GitCompareArrows className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Scope Conflicts &amp; Hidden Dependencies
+                </h3>
+                <p className="text-[11px] text-slate-600">
+                  Detected clashing expectations and implied iceberg decisions not yet in scope
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] font-medium">
+              {contradictions.length > 0 && (
+                <span className="rounded-full border border-rose-200 bg-rose-100 px-2.5 py-0.5 text-rose-800">
+                  {contradictions.length} Conflict{contradictions.length === 1 ? "" : "s"}
+                </span>
+              )}
+              {hiddenDependencies.length > 0 && (
+                <span className="rounded-full border border-amber-200 bg-amber-100 px-2.5 py-0.5 text-amber-800">
+                  {hiddenDependencies.length} Iceberg{hiddenDependencies.length === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Contradictions */}
+          {contradictions.length > 0 && (
+            <div className="space-y-2">
+              {contradictions.map((item) => {
+                const isSelected = activeItemId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    ref={(el) => setCardRef(item.id, el)}
+                    className={`rounded-xl border bg-white p-3.5 transition-all ${
+                      isSelected
+                        ? "border-indigo-400 ring-2 ring-indigo-500/25 shadow-sm"
+                        : "border-rose-200/80"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-800">
+                        <GitCompareArrows className="h-3.5 w-3.5 text-rose-600" />
+                        {item.title}
+                      </span>
+                      {item.verified === false && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                          <ShieldAlert className="h-3 w-3" />
+                          Unverified — Needs Review
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 my-2">
+                      {item.quoteA && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectItem?.(item.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] text-rose-900 hover:bg-rose-100 text-left"
+                        >
+                          <Quote className="h-2.5 w-2.5 shrink-0 text-rose-600" />
+                          <span className="italic">"{item.quoteA}"</span>
+                        </button>
+                      )}
+                      <span className="text-[11px] font-semibold uppercase text-slate-400">
+                        vs
+                      </span>
+                      {item.quoteB && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectItem?.(item.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-900 hover:bg-amber-100 text-left"
+                        >
+                          <Quote className="h-2.5 w-2.5 shrink-0 text-amber-600" />
+                          <span className="italic">"{item.quoteB}"</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-xs leading-relaxed text-slate-700">
+                      {item.explanation}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Hidden Dependencies ("Icebergs") */}
+          {hiddenDependencies.length > 0 && (
+            <div className="space-y-2">
+              {hiddenDependencies.map((hd) => {
+                const isSelected = activeItemId === hd.id;
+                const decisions = Array.isArray(hd.unsettledDecisions)
+                  ? hd.unsettledDecisions
+                  : [];
+                return (
+                  <div
+                    key={hd.id}
+                    ref={(el) => setCardRef(hd.id, el)}
+                    className={`rounded-xl border bg-white p-3.5 transition-all ${
+                      isSelected
+                        ? "border-indigo-400 ring-2 ring-indigo-500/25 shadow-sm"
+                        : "border-amber-200/80"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                        <Layers className="h-3.5 w-3.5 text-amber-600" />
+                        Iceberg: {hd.triggerFeature}
+                      </span>
+                      {hd.quote && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectItem?.(hd.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-900 hover:bg-amber-100"
+                        >
+                          <Quote className="h-2.5 w-2.5 shrink-0 text-amber-600" />
+                          <span className="italic">"{hd.quote}"</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {decisions.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {decisions.map((decision, dIdx) => (
+                          <span
+                            key={dIdx}
+                            className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700"
+                          >
+                            {decision}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Filter Pills */}
       <div className="flex flex-wrap items-center gap-2">
         {filters.map((f) => {
@@ -127,9 +287,16 @@ export default function AuditPanel({
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                      {item.category || "Fact"}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                        {item.category || "Fact"}
+                      </span>
+                      {item.sourceLabel && (
+                        <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                          {item.sourceLabel}
+                        </span>
+                      )}
+                    </div>
                     {item.verified === false && (
                       <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
                         <ShieldAlert className="h-3 w-3" />
@@ -181,9 +348,16 @@ export default function AuditPanel({
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <span className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                      Vague term: "{item.term}"
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                        Vague term: "{item.term}"
+                      </span>
+                      {item.sourceLabel && (
+                        <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                          {item.sourceLabel}
+                        </span>
+                      )}
+                    </div>
                     {item.verified === false && (
                       <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
                         <ShieldAlert className="h-3 w-3" />
@@ -272,7 +446,7 @@ export default function AuditPanel({
         </section>
       )}
 
-      {totalCount === 0 && (
+      {totalCount === 0 && !hasIcebergsOrConflicts && (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
           No audit items found in this analysis.
         </div>
