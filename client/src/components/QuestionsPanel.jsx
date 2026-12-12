@@ -34,7 +34,7 @@ export default function QuestionsPanel({ verifiedAnalysis }) {
 
   const questions = useMemo(() => {
     const list = Array.isArray(verifiedAnalysis?.clientQuestions)
-      ? verifiedAnalysis.clientQuestions
+      ? verifiedAnalysis.clientQuestions.filter(Boolean)
       : [];
     const order = { High: 0, Medium: 1, Low: 2 };
     return [...list].sort(

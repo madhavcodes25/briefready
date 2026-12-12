@@ -32,10 +32,10 @@ export default function BriefEditor({
   const [draftValue, setDraftValue] = useState("");
 
   const briefFields = Array.isArray(verifiedAnalysis?.briefFields)
-    ? verifiedAnalysis.briefFields
+    ? verifiedAnalysis.briefFields.filter(Boolean)
     : [];
   const deliverables = Array.isArray(verifiedAnalysis?.deliverables)
-    ? verifiedAnalysis.deliverables
+    ? verifiedAnalysis.deliverables.filter(Boolean)
     : [];
 
   const startEditing = (field) => {

@@ -27,7 +27,7 @@ export function updateBriefField(analysis, fieldId, newValue) {
   return {
     ...analysis,
     briefFields: analysis.briefFields.map((field) => {
-      if (field.id !== fieldId) return field;
+      if (!field || field.id !== fieldId) return field;
 
       const originalValue =
         field.originalValue !== undefined ? field.originalValue : field.value;
@@ -87,7 +87,7 @@ export function cycleResponsibilityOwner(analysis, respId, nextOwner) {
   return {
     ...analysis,
     responsibilities: analysis.responsibilities.map((resp) => {
-      if (resp.id !== respId) return resp;
+      if (!resp || resp.id !== respId) return resp;
 
       let resolvedOwner;
       if (nextOwner !== undefined && VALID_OWNERS.includes(nextOwner)) {
@@ -121,7 +121,7 @@ export function toggleDeliverable(analysis, deliverableId) {
   return {
     ...analysis,
     deliverables: analysis.deliverables.map((deliverable) =>
-      deliverable.id === deliverableId
+      deliverable && deliverable.id === deliverableId
         ? { ...deliverable, completed: !deliverable.completed }
         : deliverable
     ),

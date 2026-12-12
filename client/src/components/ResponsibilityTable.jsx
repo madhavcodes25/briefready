@@ -7,7 +7,7 @@ const OWNERS = ["Client", "Builder", "TBC"];
  * (Client | Builder | TBC) backed by `cycleResponsibilityOwner`.
  */
 export default function ResponsibilityTable({ responsibilities, onSelectOwner }) {
-  const rows = Array.isArray(responsibilities) ? responsibilities : [];
+  const rows = Array.isArray(responsibilities) ? responsibilities.filter(Boolean) : [];
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">

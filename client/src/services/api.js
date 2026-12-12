@@ -61,7 +61,8 @@ export function analyzeRequest(rawText) {
   return requestJson("/api/analyze", {
     method: "POST",
     body: JSON.stringify({ rawText }),
-    timeoutMs: 45000,
+    // Slightly above server's 45s GEMINI_TIMEOUT_MS so clean 504 errors propagate.
+    timeoutMs: 50000,
   });
 }
 

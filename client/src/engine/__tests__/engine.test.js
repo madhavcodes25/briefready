@@ -301,4 +301,43 @@ describe("BriefReady Verification Engine", () => {
       expect(plainNoBoundary).not.toContain("SCOPE BOUNDARY");
     });
   });
+
+  describe("Partial & null-array resilience", () => {
+    it("handles null arrays, null entries, and missing ids without throwing", () => {
+      const rawText = "Build a 2-page site.";
+      const partialAnalysis = {
+        projectTitle: "",
+        confirmed: [null, { statement: "2-page site", quote: "2-page site" }],
+        unclear: null,
+        missing: [null, { field: "Budget", importance: "High", reason: "No cap." }],
+        briefFields: [null, { label: "Scope", value: "2-page site", quote: "2-page site", provenance: "Client Quoted" }],
+        deliverables: null,
+        responsibilities: [null, { item: "Code", owner: "Builder", quote: null }],
+        clientQuestions: [null, { question: "What is your budget?", options: ["<$1k", "$1k+"] }],
+      };
+
+      const { verifiedAnalysis, verificationSummary } = verifyAnalysisQuotes(
+        rawText,
+        partialAnalysis
+      );
+      expect(verificationSummary.allVerified).toBe(true);
+      expect(verifiedAnalysis.confirmed).toHaveLength(1);
+      expect(verifiedAnalysis.confirmed[0].id).toBe("c1");
+      expect(verifiedAnalysis.unclear).toEqual([]);
+      expect(verifiedAnalysis.deliverables).toEqual([]);
+
+      const ranges = buildHighlightRanges(rawText, verifiedAnalysis);
+      expect(ranges.map((r) => r.text).join("")).toBe(rawText);
+
+      const readiness = calculateReadinessScore(verifiedAnalysis);
+      expect(readiness.score).toBeGreaterThanOrEqual(0);
+      expect(readiness.score).toBeLessThanOrEqual(100);
+
+      expect(() => formatClientQuestions(verifiedAnalysis, "whatsapp")).not.toThrow();
+      expect(() => formatProjectBrief(verifiedAnalysis)).not.toThrow();
+      expect(() => updateBriefField(verifiedAnalysis, "bf1", "Updated")).not.toThrow();
+      expect(() => cycleResponsibilityOwner(verifiedAnalysis, "r1")).not.toThrow();
+      expect(() => toggleDeliverable(verifiedAnalysis, "d1")).not.toThrow();
+    });
+  });
 });

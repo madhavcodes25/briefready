@@ -90,7 +90,10 @@ export default function App() {
 
     try {
       const res = await analyzeRequest(trimmed);
-      setRawText(res.rawText || trimmed);
+      if (!res || !res.analysis || typeof res.analysis !== "object") {
+        throw new Error("Server returned an invalid analysis payload.");
+      }
+      setRawText(typeof res.rawText === "string" && res.rawText ? res.rawText : trimmed);
       setAnalysis(res.analysis);
       setActiveTab("audit");
       setActiveItemId(null);
